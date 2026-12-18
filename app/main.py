@@ -1,8 +1,4 @@
-# -*- coding: utf-8 -*-
-"""腾讯滑块验证 HTTP 服务(quickjs 版,无 Node 依赖)
-GET /solve?captcha_a_id=1600000770[&ua=...][&tkid=...][&retry=3]
-GET /health
-"""
+
 import logging
 import os
 import sys
