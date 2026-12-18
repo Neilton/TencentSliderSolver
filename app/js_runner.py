@@ -1,8 +1,4 @@
-# -*- coding: utf-8 -*-
-"""quickjs 运行器:进程内执行 tdc.js 生成 collect(替代 node 子进程)
-流程: eval(jsenv.js) 环境自举 -> eval(collect_gen.js) 定义 runTdc
-      -> eval runTdc(tdcSource, x, y) -> JSON 字符串 -> dict
-"""
+
 import json
 import logging
 import os
@@ -21,7 +17,6 @@ def _load(name):
 
 _ENV_JS = _load('jsenv.js')
 _GEN_JS = _load('collect_gen.js')
-# quickjs Context 非线程安全,串行化(FastAPI 同步端点跑线程池)
 _LOCK = threading.Lock()
 
 
