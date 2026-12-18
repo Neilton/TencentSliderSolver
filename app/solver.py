@@ -1,10 +1,4 @@
-# -*- coding: utf-8 -*-
-"""
-腾讯 TCaptcha 滑块验证(quickjs 进程内版核心逻辑,无 Node 依赖)
-流程: prehandle -> 下载图/tdc.js -> CV识别缺口 -> quickjs注入轨迹生成collect
-      -> 本地pow -> cap_union_new_verify -> ticket/randstr
-环境变量: PROXY=http://host:port 可选,设置后所有腾讯请求走该代理
-"""
+
 import base64
 import hashlib
 import json
@@ -22,8 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from js_runner import gen_collect as js_gen_collect  # noqa: E402
 
-AID = "1600000770" # 1600000770 是起点风控下发的 CaptchaAId(验证码 AppId)
-TKID = "655189169" # 655189169 是起点业务自己的 TK ID(渠道/子业务标识) 应该不传也可以
+AID = "1600000770"
+TKID = "655189169"
 ENTRY_URL = "https://h5.if.qidian.com/new/welfareCenter/"
 
 DEFAULT_UA = ('Mozilla/5.0 (Linux; Android 14; 2106118C Build/UKQ1.231207.002; wv) '
@@ -93,19 +87,16 @@ def find_gap(bg_bytes, sprite_bytes, fg_elem):
     alpha = piece[:, :, 3]
     alpha_bin = cv2.threshold(alpha, 128, 255, cv2.THRESH_BINARY)[1]
 
-    # 滑块轮廓 mask(细线,用于白描边精匹配)
     contours, _ = cv2.findContours(alpha_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     outline = np.zeros((h, w), np.uint8)
     cv2.drawContours(outline, contours, -1, 255, 2)
 
     bg_gray = cv2.cvtColor(bg, cv2.COLOR_BGR2GRAY)
 
-    # ---- 1. 白描边响应(top-hat:提取比邻域亮的细线)----
     tophat = cv2.morphologyEx(bg_gray, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)))
     res_tophat = cv2.matchTemplate(tophat, outline, cv2.TM_CCOEFF_NORMED)
     _, mv_t, _, ml_t = cv2.minMaxLoc(res_tophat)
 
-    # ---- 2. 暗度响应(缺口内部暗块)----
     local_mean = cv2.blur(bg_gray.astype(np.float32), (61, 61))
     dark_map = np.clip(local_mean - bg_gray.astype(np.float32), 0, 255)
     cv2.normalize(dark_map, dark_map, 0, 255, cv2.NORM_MINMAX)
@@ -113,18 +104,15 @@ def find_gap(bg_bytes, sprite_bytes, fg_elem):
     res_dark = cv2.matchTemplate(dark_map.astype(np.uint8), dark_soft, cv2.TM_CCOEFF_NORMED)
     _, mv_d, _, ml_d = cv2.minMaxLoc(res_dark)
 
-    # ---- 3. 背景 Canny × 滑块轮廓 ----
     bg_edges = cv2.Canny(bg_gray, 50, 150)
     res_edge = cv2.matchTemplate(bg_edges, outline, cv2.TM_CCOEFF_NORMED)
     _, mv_e, _, ml_e = cv2.minMaxLoc(res_edge)
 
-    # ---- 精修:tophat 响应面在 top1 邻域抛物线插值 ----
     def refine(res, px, py, radius=8):
         x0, y0 = max(px - radius, 0), max(py - radius, 0)
         sub = res[y0:y0 + 2 * radius + 1, x0:x0 + 2 * radius + 1]
         _, mv, _, ml = cv2.minMaxLoc(sub)
         cx, cy = x0 + ml[0], y0 + ml[1]
-        # 亚像素抛物线(x/y 方向独立)
         def parab(c0, cm, cp):
             d = (cm - cp) / (2 * (cm - 2 * c0 + cp) + 1e-9)
             return max(min(d, 1), -1)
@@ -137,7 +125,6 @@ def find_gap(bg_bytes, sprite_bytes, fg_elem):
 
     gx_t, gy_t = refine(res_tophat, ml_t[0], ml_t[1])
 
-    # ---- 融合:tophat 为主,若与 dark/edge 一致(±12)则加权平均,否则信任 tophat ----
     cands = [('tophat', gx_t, gy_t, mv_t), ('dark', float(ml_d[0]), float(ml_d[1]), mv_d), ('edge', float(ml_e[0]), float(ml_e[1]), mv_e)]
     log(f'三路定位: {[(n, round(px), round(py), round(c, 3)) for n, px, py, c in cands]}')
     near = [(px, py, c) for n, px, py, c in cands if n != 'tophat' and abs(px - gx_t) <= 12 and abs(py - gy_t) <= 12]
@@ -148,7 +135,6 @@ def find_gap(bg_bytes, sprite_bytes, fg_elem):
     else:
         gx, gy = gx_t, gy_t
     log(f'最终缺口: x={gx:.1f} y={gy:.1f} (tophat {mv_t:.3f} / dark {mv_d:.3f} @ {ml_d} / edge {mv_e:.3f} @ {ml_e})')
-    # 候选列表(主 + 邻域扰动回退 + 其他两路)
     seen, ordered = set(), []
     for cx, cy in [(gx, gy), (gx - 8, gy), (gx + 8, gy), (ml_d[0], ml_d[1]), (ml_e[0], ml_e[1])]:
         key = (int(cx) // 25, int(cy) // 25)
@@ -213,7 +199,6 @@ def get_ticket(captcha_a_id=AID, ua=DEFAULT_UA, retry=3):
             start_x = slider_fg['init_pos'][0]
             candidates = find_gap(assets['bg'], assets['sprite'], slider_fg)
 
-            # 多候选重试:verify 失败(errorCode=50)会返回新 sess,可继续用新点位提交
             pa, pt = calc_pow(pow_cfg['prefix'], pow_cfg['md5'])
             log(f'pow: {pa} ({pt}ms)')
             for ci, (gx, gy) in enumerate(candidates):
@@ -227,7 +212,7 @@ def get_ticket(captcha_a_id=AID, ua=DEFAULT_UA, retry=3):
                     return {'code': 0, 'ticket': res['ticket'], 'randstr': res['randstr']}
                 log(f"候选 {ci + 1} 失败 code={res.get('errorCode')}")
                 if res.get('sess'):
-                    sess = res['sess']   # 服务端返回新 sess,继续重试
+                    sess = res['sess']
                 time.sleep(0.4)
             log('本会话候选耗尽')
         except Exception as e:
