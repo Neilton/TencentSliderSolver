@@ -21,7 +21,6 @@ _LOCK = threading.Lock()
 
 
 def gen_collect(tdc_source, target_x, target_y):
-    """执行 tdc.js + 注入拟人轨迹,返回 dict{collect, tlg, eks, tokenid, ans, elapsed_ms}"""
     with _LOCK:
         ctx = quickjs.Context()
         ctx.eval(_ENV_JS)
