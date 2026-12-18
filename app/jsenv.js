@@ -1,14 +1,8 @@
-// jsenv.js — 浏览器环境自举(quickjs 全局注入版)
-// 与原 env.js(buildSandbox)行为一致,但直接在全局作用域声明:
-// 这样 tdc.js 顶层 var 声明与 window.TDC 挂载都落在 globalThis 上,
-// 与 node vm.createContext 沙箱语义等价。由 Python 侧 quickjs.Context().eval 执行。
 
-// ---------- polyfill:console 兜底(quickjs 引擎不保证有) ----------
 if (typeof console === 'undefined') {
   this.console = { log: function () {}, error: function () {}, warn: function () {}, info: function () {}, debug: function () {}, trace: function () {}, dir: function () {} };
 }
 
-// ---------- polyfill:btoa / atob(替代 Node Buffer) ----------
 var B64C = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 var btoa = function (s) {
   s = String(s);
@@ -39,7 +33,6 @@ var atob = function (s) {
   return out;
 };
 
-// ---------- polyfill:TextEncoder / TextDecoder(quickjs 无内置) ----------
 if (typeof TextEncoder === 'undefined') {
   globalThis.TextEncoder = function () {
     this.encoding = 'utf-8';
@@ -63,7 +56,6 @@ if (typeof TextDecoder === 'undefined') {
   };
 }
 
-// ---------- 事件系统 ----------
 function makeEventTarget(name) {
   var listeners = {};
   var et = {
@@ -76,7 +68,6 @@ function makeEventTarget(name) {
       ev.currentTarget = et;
       ev.srcElement = et;
       (listeners[ev.type] || []).forEach(function (fn) { try { fn.call(et, ev); } catch (e) { console.error('[handler err]', ev.type, e.message); } });
-      // onxxx 属性处理器
       var on = 'on' + ev.type;
       if (typeof et[on] === 'function') { try { et[on](ev); } catch (e) {} }
       return true;
@@ -86,7 +77,6 @@ function makeEventTarget(name) {
   return et;
 }
 
-// ---------- 定时器(虚拟时间,tdc 会大量 setTimeout;只注册不执行,与 node 版一致) ----------
 var timers = { seq: 0, map: {} };
 function setTimeout(fn, ms) { var id = ++timers.seq; timers.map[id] = { fn: fn, at: Date.now() + (ms || 0) }; return id; }
 function setInterval(fn, ms) { var id = ++timers.seq; timers.map[id] = { fn: fn, ms: ms || 0, every: true, at: Date.now() + (ms || 0) }; return id; }
@@ -95,14 +85,12 @@ function clearInterval(id) { delete timers.map[id]; }
 function requestAnimationFrame(fn) { return setTimeout(function () { fn(performance.now()); }, 16); }
 function cancelAnimationFrame(id) { clearTimeout(id); }
 
-// ---------- screen ----------
 var screen = {
   width: 1080, height: 2340, availWidth: 1080, availHeight: 2274,
   colorDepth: 24, pixelDepth: 24, availLeft: 0, availTop: 0,
   orientation: { type: 'portrait-primary', angle: 0, onchange: null },
 };
 
-// ---------- navigator ----------
 var navigator = {
   userAgent: 'Mozilla/5.0 (Linux; Android 14; 2106118C Build/UKQ1.231207.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/109.0.5414.86 MQQBrowser/6.2 TBS/047823 Mobile Safari/537.36 QDJSSDK/1.0  QDNightStyle_1  QDReaderAndroid/7.9.420/1656/1002138/Xiaomi/QDShowNativeLoading',
   appVersion: '5.0 (Linux; Android 14; 2106118C Build/UKQ1.231207.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/109.0.5414.86 Mobile Safari/537.36',
@@ -123,7 +111,6 @@ var navigator = {
   vibrate: function () { return true; },
 };
 
-// ---------- location / history / storage ----------
 var location = {
   href: 'https://turing.captcha.qcloud.com/template/drag_ele.html',
   protocol: 'https:', host: 'turing.captcha.qcloud.com', hostname: 'turing.captcha.qcloud.com',
@@ -145,7 +132,6 @@ function storageFactory() {
   };
 }
 
-// ---------- performance ----------
 var performance = {
   timeOrigin: Date.now() - 3000,
   now: function () { return Date.now() - 3000 + Math.random() * 2; },
@@ -155,7 +141,6 @@ var performance = {
   mark: function () {}, measure: function () {}, clearMarks: function () {}, clearMeasures: function () {},
 };
 
-// ---------- canvas(防呆:返回干净随机,不真实绘制) ----------
 function canvasCtx() {
   return {
     canvas: null,
@@ -204,7 +189,6 @@ function makeElement(tag) {
   return el;
 }
 
-// ---------- document ----------
 var document = Object.assign(makeEventTarget('document'), {
   nodeType: 9, doctype: null, documentElement: makeElement('html'), head: makeElement('head'), body: makeElement('body'),
   title: '', cookie: '', domain: 'turing.captcha.qcloud.com', URL: location.href, baseURI: location.href,
@@ -232,16 +216,13 @@ document.documentElement.ownerDocument = document;
 document.body.parentNode = document;
 document.head.parentNode = document;
 document.activeElement = document.body;
-// 常用固定 id 元素(验证码 DOM)
 ['tcaptcha_iframe', 'tcaptcha_iframe_dy', 'slideBg', 'slideBlock', 'tcOperation', 'tcaptcha-drag-thumb'].forEach(function (id) {
   var el = makeElement('div'); el.id = id; document._byId[id] = el;
 });
 
-// ---------- window:即当前 quickjs 全局对象 ----------
 var window = globalThis;
 var self = window, top = window, parent = window, frames = window;
 
-// window 事件系统
 var winEvents = makeEventTarget('window');
 var addEventListener = winEvents.addEventListener.bind(winEvents);
 var removeEventListener = winEvents.removeEventListener.bind(winEvents);
@@ -297,5 +278,4 @@ var onmessage = null;
 
 document.defaultView = window;
 
-// window.onxxx 常见钩子
 ['onload', 'onerror', 'onunload', 'onbeforeunload', 'onresize', 'onscroll'].forEach(function (k) { window[k] = null; });
